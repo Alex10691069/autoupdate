@@ -19,11 +19,11 @@ jobs:
       - name: 设置 Node.js 环境
         uses: actions/setup-node@v4
         with:
-          node-version: "latest"
+          node-version: "26"
 
       - name: 安装依赖
         run: |
-          npm install -g javascript-obfuscator
+          npm install -g javascript-obfuscator@5.11.0
           sudo apt-get update
           sudo apt-get install -y jq curl unzip
 
@@ -31,6 +31,10 @@ jobs:
         id: get_release
         run: |
           latest_tag=$(curl -s https://api.github.com/repos/bia-pain-bache/BPB-Worker-Panel/releases/latest | jq -r '.tag_name')
+          if [ -z "$latest_tag" ] || [ "$latest_tag" = "null" ]; then
+            echo "::error::latest_tag 为空或无效，停止运行"
+            exit 1
+          fi
           echo "最新版本: $latest_tag"
           echo "latest_tag=$latest_tag" >> $GITHUB_ENV
 
@@ -57,10 +61,20 @@ jobs:
           fi
 
       - name: 下载最新版 worker.js
+        if: env.need_update == 'true'
         run: |
-          curl -L -o origin.js "https://github.com/bia-pain-bache/BPB-Worker-Panel/releases/download/${{ env.latest_tag }}/worker.js"
+          curl -fL -o origin.js "https://github.com/bia-pain-bache/BPB-Worker-Panel/releases/download/${{ env.latest_tag }}/worker.js"
+          if [ ! -s origin.js ]; then
+            echo "::error::origin.js 为空，停止运行"
+            exit 1
+          fi
+          if head -c 200 origin.js | grep -qiE '^<(html|!doctype)'; then
+            echo "::error::origin.js 是错误页面而非 JS，停止运行"
+            exit 1
+          fi
 
       - name: 混淆 JS 代码
+        if: env.need_update == 'true'
         run: |
           javascript-obfuscator origin.js --output _worker.js \
             --compact true \
@@ -75,10 +89,12 @@ jobs:
           echo "// Auto obfuscated at $(date -u)" >> _worker.js
 
       - name: 写入或更新 version.txt
+        if: env.need_update == 'true'
         run: |
           echo "${{ env.latest_tag }}" > version.txt
 
       - name: 提交更改
+        if: env.need_update == 'true'
         uses: stefanzweifel/git-auto-commit-action@v5
         with:
           commit_message: |
